@@ -1,0 +1,134 @@
+rules_version = '2';
+
+// Security rules for the Control Systems LMS.
+// Paste into Firebase console -> Firestore Database -> Rules -> Publish.
+//
+// - Only logged-in users can read anything.
+// - Only teachers add or change course content, quizzes, assignments and sessions.
+// - Students can read quiz questions only when published, never the answer key
+//   (until results are released), and only their own attempts, submissions and attendance.
+// - A student can mark attendance only with the QR code shown on the teacher's screen right now.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+    function me() {
+      return request.auth.uid;
+    }
+    function isTeacher() {
+      return signedIn()
+        && exists(/databases/$(database)/documents/users/$(me()))
+        && get(/databases/$(database)/documents/users/$(me())).data.role == 'teacher';
+    }
+    function nowMs() {
+      return request.time.toMillis();
+    }
+
+    match /users/{uid} {
+      allow read: if signedIn();
+      allow create: if signedIn() && me() == uid && (
+        request.resource.data.role == 'student' ||
+        (request.resource.data.role == 'teacher'
+          && !exists(/databases/$(database)/documents/config/app)
+          && existsAfter(/databases/$(database)/documents/config/app))
+      );
+      allow update: if isTeacher()
+        || (signedIn() && me() == uid && request.resource.data.role == resource.data.role);
+      allow delete: if isTeacher();
+    }
+
+    match /config/app {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.firstTeacher == me()
+        && getAfter(/databases/$(database)/documents/users/$(me())).data.role == 'teacher';
+      allow update, delete: if false;
+    }
+
+    match /units/{id} {
+      allow read: if signedIn();
+      allow write: if isTeacher();
+    }
+    match /materials/{id} {
+      allow read: if signedIn();
+      allow write: if isTeacher();
+    }
+    match /announcements/{id} {
+      allow read: if signedIn();
+      allow write: if isTeacher();
+    }
+    match /assignments/{id} {
+      allow read: if signedIn();
+      allow write: if isTeacher();
+    }
+    match /sessions/{id} {
+      allow read: if signedIn();
+      allow write: if isTeacher();
+    }
+
+    // Quiz questions: students see them only once published.
+    match /quizzes/{id} {
+      allow read: if isTeacher() || (signedIn() && resource.data.published == true);
+      allow write: if isTeacher();
+    }
+    // Answer keys: teacher only.
+    match /quizKeys/{id} {
+      allow read, write: if isTeacher();
+    }
+
+    // One attempt per student per quiz, only while the quiz is open.
+    match /attempts/{id} {
+      function quiz(qid) {
+        return get(/databases/$(database)/documents/quizzes/$(qid)).data;
+      }
+      allow read: if isTeacher() || (signedIn() && (resource == null || resource.data.uid == me()));
+      allow create: if signedIn()
+        && request.resource.data.uid == me()
+        && id == request.resource.data.quizId + '_' + me()
+        && quiz(request.resource.data.quizId).published == true
+        && nowMs() >= quiz(request.resource.data.quizId).opensMs
+        && nowMs() < quiz(request.resource.data.quizId).closesMs
+        && !('score' in request.resource.data)
+        && !('submittedMs' in request.resource.data);
+      allow update: if isTeacher() || (signedIn()
+        && resource.data.uid == me()
+        && !('submittedMs' in resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['answers', 'submittedMs'])
+        && nowMs() < quiz(resource.data.quizId).closesMs + 300000);
+      allow delete: if isTeacher();
+    }
+
+    // Assignment submissions: own only; cannot change after marking.
+    match /submissions/{id} {
+      allow read: if isTeacher() || (signedIn() && (resource == null || resource.data.uid == me()));
+      allow create: if signedIn()
+        && request.resource.data.uid == me()
+        && id == request.resource.data.assignmentId + '_' + me()
+        && !('marks' in request.resource.data);
+      allow update: if isTeacher() || (signedIn()
+        && resource.data.uid == me()
+        && !('marks' in resource.data)
+        && !('marks' in request.resource.data)
+        && request.resource.data.uid == me());
+      allow delete: if isTeacher();
+    }
+
+    // Attendance: students mark themselves only with the live QR token.
+    match /presence/{id} {
+      function session(sid) {
+        return get(/databases/$(database)/documents/sessions/$(sid)).data;
+      }
+      allow read: if isTeacher() || (signedIn() && (resource == null || resource.data.uid == me()));
+      allow create: if isTeacher() || (signedIn()
+        && request.resource.data.uid == me()
+        && id == request.resource.data.sessionId + '_' + me()
+        && session(request.resource.data.sessionId).open == true
+        && request.resource.data.token != ''
+        && (request.resource.data.token == session(request.resource.data.sessionId).token
+            || request.resource.data.token == session(request.resource.data.sessionId).get('prevToken', '')));
+      allow update, delete: if isTeacher();
+    }
+  }
+}

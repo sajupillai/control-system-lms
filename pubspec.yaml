@@ -1,0 +1,32 @@
+name: control_systems
+description: Control Systems LMS - notes, simulators, quizzes, assignments, attendance and results for one class.
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.4.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  firebase_core: ^5.0.0      # Firebase (online database + login)
+  firebase_auth: ^7.0.0      # Email/password login
+  cloud_firestore: ^7.0.0    # Shared live data, offline cache
+  mobile_scanner: ^7.2.0     # Students scan the class QR code
+  qr: '>=3.0.2 <4.0.0'       # Draws the rotating class QR code
+  flutter_local_notifications: ^23.2.0  # Deadline reminders
+  timezone: ^0.11.0
+  url_launcher: ^6.3.3       # Open notes, PDFs and videos
+  share_plus: ^13.3.1        # Export results (CSV)
+  intl: ^0.20.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    # The build copies google-services.json (from the repo root) into this folder.
+    - assets/firebase/
