@@ -76,7 +76,7 @@ class _SliderRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Row(children: [
         SizedBox(width: 70, child: Text(label, style: const TextStyle(fontWeight: FontWeight.w600))),
-        Expanded(child: Slider(value: value.clamp(min, max), min: min, max: max, onChanged: onChanged)),
+        Expanded(child: Slider(value: value.clamp(min, max).toDouble(), min: min, max: max, onChanged: onChanged)),
         SizedBox(width: 60, child: Text(value.toStringAsFixed(decimals), textAlign: TextAlign.right)),
       ]);
 }
@@ -177,7 +177,7 @@ class _StepSimScreenState extends State<StepSimScreen> {
         LinePlot(
           series: const [],
           markers: [for (final p in poles) PlotMarker(Offset(p.re, p.im), MarkerShape.cross, Colors.red)],
-          xMin: -math.max(2 * _wn * math.max(_zeta, 1), 1),
+          xMin: -math.max(2 * _wn * math.max(_zeta, 1.0), 1.0),
           xMax: math.max(_wn * 0.3, 0.5),
           yMin: -_wn * 1.2,
           yMax: _wn * 1.2,
@@ -405,7 +405,7 @@ class _PidSimScreenState extends State<PidSimScreen> {
             xLabel: 't (s)',
             yLabel: 'y(t)',
             xMin: 0,
-            yMin: math.min(0, closed.y.reduce(math.min)).toDouble().clamp(-1.0, 0.0),
+            yMin: math.min(0.0, closed.y.reduce(math.min)).clamp(-1.0, 0.0).toDouble(),
             yMax: math.max(1.3, closed.y.reduce(math.max) * 1.08).clamp(1.3, 3.0).toDouble(),
             height: 250,
           ),

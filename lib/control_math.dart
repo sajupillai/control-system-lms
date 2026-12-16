@@ -112,10 +112,10 @@ class Poly {
         for (var j = 0; j < n; j++) {
           if (i != j) den = den * (r[i] - r[j]);
         }
-        if (den.abs() < 1e-300) den = const Cx(1e-12, 1e-12);
+        if (den.abs < 1e-300) den = const Cx(1e-12, 1e-12);
         final step = p.eval(r[i]) / den;
         next.add(r[i] - step);
-        maxStep = math.max(maxStep, step.abs());
+        maxStep = math.max(maxStep, step.abs);
       }
       r = next;
       if (maxStep < 1e-12) break;

@@ -969,7 +969,7 @@ class _Submissions extends StatelessWidget {
       ),
     );
     final m = int.tryParse(marks.text);
-    if (ok == true && m != null) await LmsDb.instance.markSubmission(a.id!, s.uid, m.clamp(0, a.maxMarks), fb.text.trim());
+    if (ok == true && m != null) await LmsDb.instance.markSubmission(a.id!, s.uid, m.clamp(0, a.maxMarks).toInt(), fb.text.trim());
   }
 
   @override

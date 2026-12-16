@@ -42,6 +42,8 @@ jobs:
           if [ ! -d android ]; then
             flutter create --platforms=android,web --org edu.college.lms --project-name control_systems .
           fi
+          # flutter create adds a sample test that does not match this app
+          rm -f test/widget_test.dart
           # Browser tab title and install name for the web version
           sed -i 's|<title>[^<]*</title>|<title>Control Systems</title>|' web/index.html
           sed -i 's|"name": "[^"]*"|"name": "Control Systems LMS"|; s|"short_name": "[^"]*"|"short_name": "Control Systems"|' web/manifest.json

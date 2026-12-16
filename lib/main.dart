@@ -114,7 +114,7 @@ class _HomeScreenState extends State<HomeScreen> {
         NavigationDestination(icon: const Icon(Icons.leaderboard_outlined), label: teacher ? 'Results' : 'My results'),
       ),
     ];
-    final index = _index.clamp(0, tabs.length - 1);
+    final index = _index.clamp(0, tabs.length - 1).toInt();
     return Scaffold(
       body: IndexedStack(index: index, children: [for (final t in tabs) t.$1]),
       bottomNavigationBar: NavigationBar(
