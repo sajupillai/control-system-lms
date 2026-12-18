@@ -215,29 +215,43 @@ Future<List<FileRef>> pickAndUpload(
   bool multiple = false,
   FileType type = FileType.any,
 }) async {
-  final FilePickerResult? picked;
+  final List<PlatformFile> picked;
   try {
-    picked = await FilePicker.platform.pickFiles(allowMultiple: multiple, withData: true, type: type);
+    picked = multiple
+        ? await FilePicker.pickFiles(type: type)
+        : [if (await FilePicker.pickFile(type: type) case final f?) f];
   } catch (e) {
-    _err(context, 'Could not open the file chooser: $e');
+    if (context.mounted) _err(context, 'Could not open the file chooser: $e');
     return const [];
   }
-  if (picked == null || picked.files.isEmpty || !context.mounted) return const [];
-  final files = picked.files.where((f) => f.bytes != null).toList();
-  final tooBig = files.where((f) => f.size > kMaxFileBytes).toList();
+  if (picked.isEmpty || !context.mounted) return const [];
+  final ok = <(String, Uint8List)>[];
+  final tooBig = <String>[];
+  for (final f in picked) {
+    try {
+      final bytes = await f.readAsBytes();
+      if (bytes.length > kMaxFileBytes) {
+        tooBig.add('${f.name} (${formatBytes(bytes.length)})');
+      } else {
+        ok.add((f.name, bytes));
+      }
+    } catch (e) {
+      tooBig.add('${f.name} (could not be read)');
+    }
+  }
+  if (!context.mounted) return const [];
   if (tooBig.isNotEmpty) {
     _err(context,
-        '${tooBig.map((f) => f.name).join(', ')}: larger than ${formatBytes(kMaxFileBytes)}. Compress it (e.g. ilovepdf.com) or split it, then try again.');
+        '${tooBig.join(', ')}: not uploaded. Files must be under ${formatBytes(kMaxFileBytes)}. Compress (e.g. ilovepdf.com) or split, then try again.');
   }
-  final ok = files.where((f) => f.size <= kMaxFileBytes).toList();
   if (ok.isEmpty) return const [];
   final done = <FileRef>[];
   try {
-    await _withProgress<void>(context, ok.length == 1 ? 'Uploading ${ok.first.name}' : 'Uploading ${ok.length} files', (p) async {
+    await _withProgress<void>(context, ok.length == 1 ? 'Uploading ${ok.first.$1}' : 'Uploading ${ok.length} files', (p) async {
       for (var k = 0; k < ok.length; k++) {
         done.add(await FileStore.instance.upload(
-          ok[k].bytes!,
-          ok[k].name,
+          ok[k].$2,
+          ok[k].$1,
           scope: scope,
           assignmentId: assignmentId,
           onProgress: (v) => p.value = (k + v) / ok.length,
