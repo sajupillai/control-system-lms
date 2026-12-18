@@ -19,6 +19,10 @@ dependencies:
   url_launcher: ^6.3.3       # Open notes, PDFs and videos
   share_plus: ^13.3.1        # Export results (CSV)
   intl: ^0.20.2
+  file_picker: ^10.3.8       # Choose files to attach (phone + browser)
+  path_provider: ^2.1.5      # Temporary folder for opening downloaded files
+  open_filex: ^4.6.0         # Open a downloaded file in a PDF/Office/photo app
+  web: ^1.1.0                # Browser download of attached files
 
 dev_dependencies:
   flutter_test:

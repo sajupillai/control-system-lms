@@ -115,6 +115,40 @@ service cloud.firestore {
       allow delete: if isTeacher();
     }
 
+    // Attached files (stored in Firestore in 700 KB parts, so no Cloud Storage / Blaze plan is needed).
+    //  scope 'course'     : teacher uploads (unit materials, question papers, announcements); everyone signed in can open
+    //  scope 'submission' : a student's assignment answer; only that student and teachers can open
+    match /files/{fid} {
+      function canOpen(f) {
+        return signedIn() && (f.scope == 'course' || f.ownerUid == me() || isTeacher());
+      }
+      allow read: if canOpen(resource.data);
+      allow create: if signedIn()
+        && request.resource.data.ownerUid == me()
+        && request.resource.data.ready == false
+        && request.resource.data.size is int && request.resource.data.size <= 10485760
+        && request.resource.data.chunks is int && request.resource.data.chunks >= 1 && request.resource.data.chunks <= 16
+        && ((request.resource.data.scope == 'course' && isTeacher()) || request.resource.data.scope == 'submission');
+      allow update: if signedIn() && resource.data.ownerUid == me()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['ready']);
+      allow delete: if isTeacher() || (signedIn() && resource.data.ownerUid == me());
+
+      match /chunks/{part} {
+        function meta() {
+          return get(/databases/$(database)/documents/files/$(fid)).data;
+        }
+        allow read: if canOpen(meta());
+        allow create: if signedIn()
+          && meta().ownerUid == me()
+          && meta().ready == false
+          && int(part) < meta().chunks
+          && request.resource.data.keys().hasOnly(['d'])
+          && request.resource.data.d is bytes
+          && request.resource.data.d.size() <= 750000;
+        allow delete: if isTeacher() || (signedIn() && meta().ownerUid == me());
+      }
+    }
+
     // Attendance: students mark themselves only with the live QR token.
     match /presence/{id} {
       function session(sid) {

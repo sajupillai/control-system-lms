@@ -1,10 +1,11 @@
 import 'package:flutter/material.dart';
 
 import '../db.dart';
+import '../files.dart';
 import '../session.dart';
 import 'common.dart';
 
-/// Announcements + units with notes, PDFs, videos and links.
+/// Announcements + units with notes, uploaded files, PDFs, videos and links.
 class CourseTab extends StatelessWidget {
   const CourseTab({super.key});
 
@@ -85,22 +86,39 @@ class CourseTab extends StatelessWidget {
   Future<void> _announce(BuildContext context) async {
     final title = TextEditingController();
     final body = TextEditingController();
+    final file = FileEdit(null);
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('New announcement'),
-        content: Column(mainAxisSize: MainAxisSize.min, children: [
-          TextField(controller: title, decoration: const InputDecoration(labelText: 'Title')),
-          TextField(controller: body, minLines: 2, maxLines: 6, decoration: const InputDecoration(labelText: 'Message')),
-        ]),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Post')),
-        ],
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, set) => AlertDialog(
+          title: const Text('New announcement'),
+          content: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              TextField(controller: title, decoration: const InputDecoration(labelText: 'Title')),
+              TextField(controller: body, minLines: 2, maxLines: 6, decoration: const InputDecoration(labelText: 'Message')),
+              const SizedBox(height: 12),
+              AttachField(
+                file: file.current,
+                scope: 'course',
+                label: 'Attach file (circular, timetable…)',
+                onChanged: (f) => set(() => file.set(f)),
+              ),
+            ]),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Post')),
+          ],
+        ),
       ),
     );
     if (ok == true && title.text.trim().isNotEmpty) {
-      await LmsDb.instance.addAnnouncement(title.text.trim(), body.text.trim(), Session.instance.current?.name ?? '');
+      await LmsDb.instance
+          .addAnnouncement(title.text.trim(), body.text.trim(), Session.instance.current?.name ?? '', file: file.current);
+      file.saved();
+    } else {
+      file.cancelled();
     }
   }
 }
@@ -163,7 +181,7 @@ class _Announcements extends StatelessWidget {
             color: Theme.of(context).colorScheme.primaryContainer.withValues(alpha: 0.5),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               const ListTile(leading: Icon(Icons.campaign), title: Text('Announcements')),
-              for (final a in list.take(5))
+              for (final a in list.take(5)) ...[
                 ListTile(
                   dense: true,
                   title: Text(a.title, style: const TextStyle(fontWeight: FontWeight.w600)),
@@ -173,12 +191,14 @@ class _Announcements extends StatelessWidget {
                           icon: const Icon(Icons.delete_outline),
                           onPressed: () async {
                             if (await confirm(context, 'Delete announcement?', a.title)) {
-                              await LmsDb.instance.deleteAnnouncement(a.id!);
+                              await LmsDb.instance.deleteAnnouncement(a);
                             }
                           },
                         )
                       : null,
                 ),
+                if (a.file != null) Padding(padding: const EdgeInsets.only(left: 16, right: 16), child: FileTile(a.file!)),
+              ],
             ]),
           );
         },
@@ -195,7 +215,24 @@ class _UnitCard extends StatelessWidget {
         MaterialKind.pdf => Icons.picture_as_pdf_outlined,
         MaterialKind.video => Icons.play_circle_outline,
         MaterialKind.link => Icons.link,
+        MaterialKind.file => Icons.attach_file,
       };
+
+  Future<void> _uploadMany(BuildContext context) async {
+    final files = await pickAndUpload(context, scope: 'course', multiple: true);
+    for (final f in files) {
+      final dot = f.name.lastIndexOf('.');
+      await LmsDb.instance.saveMaterial(CourseMaterial(
+        unitId: unit.id!,
+        title: dot > 0 ? f.name.substring(0, dot) : f.name,
+        kind: MaterialKind.file,
+        file: f,
+      ));
+    }
+    if (files.isNotEmpty && context.mounted) {
+      snack(context, files.length == 1 ? 'File added to Unit ${unit.order}.' : '${files.length} files added to Unit ${unit.order}.');
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -209,17 +246,21 @@ class _UnitCard extends StatelessWidget {
           if (materials.isEmpty) const ListTile(dense: true, title: Text('Nothing here yet.')),
           for (final m in materials)
             ListTile(
-              leading: Icon(iconFor(m.kind)),
+              leading: Icon(m.file != null ? iconForFile(m.file!.name) : iconFor(m.kind)),
               title: Text(m.title),
               subtitle: m.kind == MaterialKind.note
                   ? Text(m.body, maxLines: 2, overflow: TextOverflow.ellipsis)
-                  : Text(m.kind.name.toUpperCase(), style: const TextStyle(fontSize: 11)),
+                  : m.file != null
+                      ? Text('${m.file!.extension} • ${m.file!.sizeText}', style: const TextStyle(fontSize: 11))
+                      : Text(m.kind.name.toUpperCase(), style: const TextStyle(fontSize: 11)),
               trailing: isTeacher
                   ? IconButton(icon: const Icon(Icons.edit_outlined), onPressed: () => editMaterial(context, unit, m))
                   : null,
               onTap: () {
                 if (m.kind == MaterialKind.note) {
                   Navigator.push(context, MaterialPageRoute(builder: (_) => _NoteScreen(m)));
+                } else if (m.file != null) {
+                  openFile(context, m.file!);
                 } else {
                   openUrl(context, m.url);
                 }
@@ -228,6 +269,11 @@ class _UnitCard extends StatelessWidget {
           if (isTeacher)
             OverflowBar(alignment: MainAxisAlignment.end, children: [
               TextButton.icon(onPressed: () => editUnit(context, unit), icon: const Icon(Icons.edit), label: const Text('Unit')),
+              OutlinedButton.icon(
+                onPressed: () => _uploadMany(context),
+                icon: const Icon(Icons.upload_file),
+                label: const Text('Upload files'),
+              ),
               FilledButton.tonalIcon(
                 onPressed: () => editMaterial(context, unit, null),
                 icon: const Icon(Icons.add),
@@ -249,6 +295,7 @@ class _NoteScreen extends StatelessWidget {
         appBar: AppBar(title: Text(m.title)),
         body: ListView(padding: const EdgeInsets.all(16), children: [
           SelectableText(m.body, style: const TextStyle(fontSize: 16, height: 1.5)),
+          if (m.file != null) ...[const SizedBox(height: 16), FileTile(m.file!, dense: false)],
           if (m.url.isNotEmpty) ...[
             const SizedBox(height: 16),
             OutlinedButton.icon(onPressed: () => openUrl(context, m.url), icon: const Icon(Icons.open_in_new), label: const Text('Open link')),
@@ -262,17 +309,23 @@ Future<void> editMaterial(BuildContext context, Unit unit, CourseMaterial? m) as
   final url = TextEditingController(text: m?.url ?? '');
   final body = TextEditingController(text: m?.body ?? '');
   final order = TextEditingController(text: '${m?.order ?? 0}');
-  var kind = m?.kind ?? MaterialKind.pdf;
+  var kind = m?.kind ?? MaterialKind.file;
+  final file = FileEdit(m?.file);
+  var deleted = false;
   final ok = await showDialog<bool>(
     context: context,
+    barrierDismissible: false,
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, set) => AlertDialog(
         title: Text(m == null ? 'Add to Unit ${unit.order}' : 'Edit material'),
         content: SingleChildScrollView(
           child: Column(mainAxisSize: MainAxisSize.min, children: [
-            SegmentedButton<MaterialKind>(
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: SegmentedButton<MaterialKind>(
               segments: const [
-                ButtonSegment(value: MaterialKind.pdf, label: Text('PDF')),
+                ButtonSegment(value: MaterialKind.file, label: Text('File')),
+                ButtonSegment(value: MaterialKind.pdf, label: Text('PDF link')),
                 ButtonSegment(value: MaterialKind.video, label: Text('Video')),
                 ButtonSegment(value: MaterialKind.note, label: Text('Note')),
                 ButtonSegment(value: MaterialKind.link, label: Text('Link')),
@@ -280,9 +333,25 @@ Future<void> editMaterial(BuildContext context, Unit unit, CourseMaterial? m) as
               selected: {kind},
               showSelectedIcon: false,
               onSelectionChanged: (v) => set(() => kind = v.first),
+              ),
             ),
             TextField(controller: title, decoration: const InputDecoration(labelText: 'Title')),
-            if (kind != MaterialKind.note || url.text.isNotEmpty)
+            if (kind == MaterialKind.file || kind == MaterialKind.note || file.current != null) ...[
+              const SizedBox(height: 12),
+              AttachField(
+                file: file.current,
+                scope: 'course',
+                label: kind == MaterialKind.file ? 'Choose file from device' : 'Attach file (optional)',
+                onChanged: (f) => set(() {
+                  file.set(f);
+                  if (f != null && title.text.trim().isEmpty) {
+                    final dot = f.name.lastIndexOf('.');
+                    title.text = dot > 0 ? f.name.substring(0, dot) : f.name;
+                  }
+                }),
+              ),
+            ],
+            if ((kind != MaterialKind.note && kind != MaterialKind.file) || url.text.isNotEmpty)
               TextField(
                 controller: url,
                 keyboardType: TextInputType.url,
@@ -306,19 +375,35 @@ Future<void> editMaterial(BuildContext context, Unit unit, CourseMaterial? m) as
             TextButton(
               onPressed: () async {
                 if (await confirm(ctx, 'Delete?', m.title)) {
-                  await LmsDb.instance.deleteMaterial(m.id!);
+                  file.cancelled();
+                  deleted = true;
+                  await LmsDb.instance.deleteMaterial(m);
                   if (ctx.mounted) Navigator.pop(ctx, false);
                 }
               },
               child: const Text('Delete', style: TextStyle(color: Colors.red)),
             ),
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
+          FilledButton(
+            onPressed: () {
+              if (kind == MaterialKind.file && file.current == null) {
+                snack(ctx, 'Choose a file first.');
+                return;
+              }
+              Navigator.pop(ctx, true);
+            },
+            child: const Text('Save'),
+          ),
         ],
       ),
     ),
   );
-  if (ok == true && title.text.trim().isNotEmpty) {
+  if (deleted) return;
+  if (ok != true || title.text.trim().isEmpty) {
+    file.cancelled();
+    return;
+  }
+  {
     await LmsDb.instance.saveMaterial(CourseMaterial(
       id: m?.id,
       unitId: unit.id!,
@@ -327,6 +412,8 @@ Future<void> editMaterial(BuildContext context, Unit unit, CourseMaterial? m) as
       kind: kind,
       url: url.text.trim(),
       body: body.text.trim(),
+      file: file.current,
     ));
+    file.saved();
   }
 }

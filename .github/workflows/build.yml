@@ -2,7 +2,7 @@ name: Build Control Systems LMS (APK + web)
 
 on:
   push:
-    branches: [main, master]
+    branches: ['**']   # every branch is built and tested; only main/master is published
   workflow_dispatch:
 
 permissions:
@@ -95,6 +95,16 @@ jobs:
           PY
           cat $M
 
+      - name: Remove storage permissions added by the file-opening plugin (not needed)
+        run: |
+          M=android/app/src/main/AndroidManifest.xml
+          grep -q 'xmlns:tools' $M || sed -i 's|<manifest xmlns:android="http://schemas.android.com/apk/res/android"|<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools"|' $M
+          for P in READ_EXTERNAL_STORAGE READ_MEDIA_IMAGES READ_MEDIA_VIDEO READ_MEDIA_AUDIO; do
+            grep -q "android.permission.$P\" tools:node" $M || \
+              sed -i "s|<application|<uses-permission android:name=\"android.permission.$P\" tools:node=\"remove\" />\n    <application|" $M
+          done
+          grep -n 'permission' $M
+
       - name: Raise Android SDK versions if needed
         run: |
           G=android/app/build.gradle.kts
@@ -136,6 +146,7 @@ jobs:
       # One direct link for phones (no zip):
       # https://github.com/<owner>/<repo>/releases/latest/download/Control-Systems.apk
       - name: Publish APK as a GitHub Release
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -153,6 +164,7 @@ jobs:
         run: flutter build web --release --base-href "/${{ github.event.repository.name }}/"
 
       - name: Publish web app (gh-pages branch)
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
         uses: peaceiris/actions-gh-pages@v4
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}

@@ -3,6 +3,7 @@ import 'dart:math';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 
+import 'files.dart';
 import 'session.dart';
 
 // Firestore collections:
@@ -42,7 +43,7 @@ class Unit {
   }
 }
 
-enum MaterialKind { note, pdf, video, link }
+enum MaterialKind { note, pdf, video, link, file }
 
 class CourseMaterial {
   final String? id;
@@ -52,6 +53,7 @@ class CourseMaterial {
   final MaterialKind kind;
   final String url;
   final String body;
+  final FileRef? file;
   final int createdMs;
   const CourseMaterial({
     this.id,
@@ -61,11 +63,19 @@ class CourseMaterial {
     this.kind = MaterialKind.note,
     this.url = '',
     this.body = '',
+    this.file,
     this.createdMs = 0,
   });
 
-  Map<String, Object?> toMap() =>
-      {'unitId': unitId, 'order': order, 'title': title, 'kind': kind.name, 'url': url, 'body': body};
+  Map<String, Object?> toMap() => {
+        'unitId': unitId,
+        'order': order,
+        'title': title,
+        'kind': kind.name,
+        'url': url,
+        'body': body,
+        'file': file?.toMap(),
+      };
   factory CourseMaterial.fromDoc(DocumentSnapshot<Map<String, dynamic>> d) {
     final m = d.data() ?? const {};
     return CourseMaterial(
@@ -76,6 +86,7 @@ class CourseMaterial {
       kind: MaterialKind.values.firstWhere((k) => k.name == m['kind'], orElse: () => MaterialKind.note),
       url: _str(m['url']),
       body: _str(m['body']),
+      file: FileRef.fromMap(m['file']),
       createdMs: _int(m['createdMs']),
     );
   }
@@ -87,7 +98,8 @@ class Announcement {
   final String body;
   final DateTime created;
   final String byName;
-  const Announcement({this.id, required this.title, this.body = '', required this.created, this.byName = ''});
+  final FileRef? file;
+  const Announcement({this.id, required this.title, this.body = '', required this.created, this.byName = '', this.file});
 
   factory Announcement.fromDoc(DocumentSnapshot<Map<String, dynamic>> d) {
     final m = d.data() ?? const {};
@@ -97,6 +109,7 @@ class Announcement {
       body: _str(m['body']),
       created: DateTime.fromMillisecondsSinceEpoch(_int(m['createdMs'])),
       byName: _str(m['byName']),
+      file: FileRef.fromMap(m['file']),
     );
   }
 }
@@ -261,6 +274,7 @@ class Assignment {
   final DateTime due;
   final int maxMarks;
   final String co;
+  final FileRef? file;
   const Assignment({
     this.id,
     required this.title,
@@ -269,6 +283,7 @@ class Assignment {
     required this.due,
     this.maxMarks = 10,
     this.co = '',
+    this.file,
   });
 
   Map<String, Object?> toMap() => {
@@ -278,6 +293,7 @@ class Assignment {
         'dueMs': due.millisecondsSinceEpoch,
         'maxMarks': maxMarks,
         'co': co,
+        'file': file?.toMap(),
       };
   factory Assignment.fromDoc(DocumentSnapshot<Map<String, dynamic>> d) {
     final m = d.data() ?? const {};
@@ -289,6 +305,7 @@ class Assignment {
       due: DateTime.fromMillisecondsSinceEpoch(_int(m['dueMs'])),
       maxMarks: _int(m['maxMarks'], 10),
       co: _str(m['co']),
+      file: FileRef.fromMap(m['file']),
     );
   }
 }
@@ -303,6 +320,7 @@ class Submission {
   final DateTime submitted;
   final int? marks;
   final String feedback;
+  final FileRef? file;
   const Submission({
     required this.assignmentId,
     required this.uid,
@@ -313,6 +331,7 @@ class Submission {
     required this.submitted,
     this.marks,
     this.feedback = '',
+    this.file,
   });
 
   factory Submission.fromDoc(DocumentSnapshot<Map<String, dynamic>> d) {
@@ -327,6 +346,7 @@ class Submission {
       submitted: DateTime.fromMillisecondsSinceEpoch(_int(m['submittedMs'])),
       marks: (m['marks'] as num?)?.toInt(),
       feedback: _str(m['feedback']),
+      file: FileRef.fromMap(m['file']),
     );
   }
 }
@@ -425,6 +445,9 @@ class LmsDb {
     }
     batch.delete(_c('units').doc(id));
     await _commit(batch.commit());
+    for (final d in mats.docs) {
+      unawaited(FileStore.instance.deleteRef(FileRef.fromMap(d.data()['file'])));
+    }
   }
 
   /// Adds the standard five units the first time.
@@ -452,7 +475,10 @@ class LmsDb {
       ? _c('materials').doc().set({...m.toMap(), 'createdMs': _now})
       : _c('materials').doc(m.id).update(m.toMap()));
 
-  Future<void> deleteMaterial(String id) => _commit(_c('materials').doc(id).delete());
+  Future<void> deleteMaterial(CourseMaterial m) async {
+    await _commit(_c('materials').doc(m.id).delete());
+    unawaited(FileStore.instance.deleteRef(m.file));
+  }
 
   // Announcements
   Stream<List<Announcement>> announcementsStream() => _c('announcements')
@@ -461,10 +487,14 @@ class LmsDb {
       .snapshots()
       .map((s) => s.docs.map(Announcement.fromDoc).toList());
 
-  Future<void> addAnnouncement(String title, String body, String byName) =>
-      _commit(_c('announcements').doc().set({'title': title, 'body': body, 'byName': byName, 'createdMs': _now}));
+  Future<void> addAnnouncement(String title, String body, String byName, {FileRef? file}) => _commit(_c('announcements')
+      .doc()
+      .set({'title': title, 'body': body, 'byName': byName, 'file': file?.toMap(), 'createdMs': _now}));
 
-  Future<void> deleteAnnouncement(String id) => _commit(_c('announcements').doc(id).delete());
+  Future<void> deleteAnnouncement(Announcement a) async {
+    await _commit(_c('announcements').doc(a.id).delete());
+    unawaited(FileStore.instance.deleteRef(a.file));
+  }
 
   // Quizzes
   /// Teachers see every quiz; students only published ones (the security
@@ -562,14 +592,18 @@ class LmsDb {
       ? _c('assignments').doc().set({...a.toMap(), 'createdMs': _now})
       : _c('assignments').doc(a.id).update(a.toMap()));
 
-  Future<void> deleteAssignment(String id) async {
-    final subs = await _c('submissions').where('assignmentId', isEqualTo: id).get();
+  Future<void> deleteAssignment(Assignment a) async {
+    final subs = await _c('submissions').where('assignmentId', isEqualTo: a.id).get();
     final batch = _fs.batch();
     for (final d in subs.docs) {
       batch.delete(d.reference);
     }
-    batch.delete(_c('assignments').doc(id));
+    batch.delete(_c('assignments').doc(a.id));
     await _commit(batch.commit());
+    unawaited(FileStore.instance.deleteRef(a.file));
+    for (final d in subs.docs) {
+      unawaited(FileStore.instance.deleteRef(FileRef.fromMap(d.data()['file'])));
+    }
   }
 
   Stream<List<Submission>> submissionsStream(String assignmentId) => _c('submissions')
@@ -588,7 +622,8 @@ class LmsDb {
   Future<List<Submission>> mySubmissions(String uid) async =>
       (await _c('submissions').where('uid', isEqualTo: uid).get()).docs.map(Submission.fromDoc).toList();
 
-  Future<void> submitAssignment(String assignmentId, String uid, String name, String regNo, String link, String text) =>
+  Future<void> submitAssignment(String assignmentId, String uid, String name, String regNo, String link, String text,
+          {FileRef? file}) =>
       _commit(_c('submissions').doc('${assignmentId}_$uid').set({
         'assignmentId': assignmentId,
         'uid': uid,
@@ -596,6 +631,7 @@ class LmsDb {
         'regNo': regNo,
         'link': link,
         'text': text,
+        'file': file?.toMap(),
         'submittedMs': _now,
       }));
 

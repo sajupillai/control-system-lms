@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../db.dart';
+import '../files.dart';
 import '../sample_questions.dart';
 import '../session.dart';
 import 'common.dart';
@@ -788,6 +789,14 @@ class _AssignmentFormState extends State<_AssignmentForm> {
   late final _marks = TextEditingController(text: '${widget.existing?.maxMarks ?? 10}');
   late DateTime _due = widget.existing?.due ?? DateTime.now().add(const Duration(days: 7));
   late String _co = widget.existing?.co ?? '';
+  late final _file = FileEdit(widget.existing?.file);
+  bool _saved = false;
+
+  @override
+  void dispose() {
+    if (!_saved) _file.cancelled();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -797,6 +806,8 @@ class _AssignmentFormState extends State<_AssignmentForm> {
             TextButton(
               onPressed: () {
                 if (_title.text.trim().isEmpty) return;
+                _saved = true;
+                _file.saved();
                 Navigator.pop(
                   context,
                   Assignment(
@@ -807,6 +818,7 @@ class _AssignmentFormState extends State<_AssignmentForm> {
                     due: _due,
                     maxMarks: int.tryParse(_marks.text) ?? 10,
                     co: _co,
+                    file: _file.current,
                   ),
                 );
               },
@@ -817,7 +829,14 @@ class _AssignmentFormState extends State<_AssignmentForm> {
         body: ListView(padding: const EdgeInsets.all(16), children: [
           TextField(controller: _title, decoration: const InputDecoration(labelText: 'Title')),
           TextField(controller: _desc, minLines: 3, maxLines: 10, decoration: const InputDecoration(labelText: 'Instructions / questions')),
-          TextField(controller: _link, decoration: const InputDecoration(labelText: 'Question paper link (optional)')),
+          const SizedBox(height: 12),
+          AttachField(
+            file: _file.current,
+            scope: 'course',
+            label: 'Attach question paper (PDF / Word / photo)',
+            onChanged: (f) => setState(() => _file.set(f)),
+          ),
+          TextField(controller: _link, decoration: const InputDecoration(labelText: 'Or question paper link (optional)')),
           ListTile(
             contentPadding: EdgeInsets.zero,
             leading: const Icon(Icons.event),
@@ -861,7 +880,7 @@ class AssignmentScreen extends StatelessWidget {
             onPressed: () async {
               if (await confirm(context, 'Delete assignment?', 'All submissions will be removed too.')) {
                 if (context.mounted) Navigator.pop(context);
-                await LmsDb.instance.deleteAssignment(a.id!);
+                await LmsDb.instance.deleteAssignment(a);
               }
             },
           ),
@@ -872,6 +891,11 @@ class AssignmentScreen extends StatelessWidget {
             style: TextStyle(color: Theme.of(context).colorScheme.primary)),
         const SizedBox(height: 8),
         if (a.description.isNotEmpty) SelectableText(a.description),
+        if (a.file != null) ...[
+          const SizedBox(height: 8),
+          Text('Question paper', style: Theme.of(context).textTheme.titleSmall),
+          FileTile(a.file!),
+        ],
         if (a.link.isNotEmpty)
           TextButton.icon(onPressed: () => openUrl(context, a.link), icon: const Icon(Icons.open_in_new), label: const Text('Open question paper')),
         const Divider(),
@@ -892,6 +916,14 @@ class _MySubmissionState extends State<_MySubmission> {
   final _link = TextEditingController();
   final _text = TextEditingController();
   bool _loaded = false;
+  FileEdit _file = FileEdit(null);
+  bool _busy = false;
+
+  @override
+  void dispose() {
+    _file.cancelled();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -904,6 +936,7 @@ class _MySubmissionState extends State<_MySubmission> {
           _loaded = true;
           _link.text = s?.link ?? '';
           _text.text = s?.text ?? '';
+          _file = FileEdit(s?.file);
         }
         if (s?.marks != null) {
           return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -911,31 +944,54 @@ class _MySubmissionState extends State<_MySubmission> {
             if (s.feedback.isNotEmpty) Text('Feedback: ${s.feedback}'),
             const SizedBox(height: 8),
             Text('Submitted ${dateTimeFmt.format(s.submitted)}'),
-            if (s.link.isNotEmpty) TextButton(onPressed: () => openUrl(context, s.link), child: const Text('My file')),
+            if (s.file != null) FileTile(s.file!),
+            if (s.link.isNotEmpty) TextButton(onPressed: () => openUrl(context, s.link), child: const Text('My link')),
           ]);
         }
         return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(s == null ? 'Your submission' : 'Submitted ${dateTimeFmt.format(s.submitted)} (you can update it until it is marked)',
               style: Theme.of(context).textTheme.titleSmall),
+          const SizedBox(height: 8),
+          AttachField(
+            file: _file.current,
+            scope: 'submission',
+            assignmentId: widget.a.id!,
+            label: 'Upload your work (PDF / photo / Word)',
+            onChanged: (f) => setState(() => _file.set(f)),
+          ),
           TextField(
             controller: _link,
             keyboardType: TextInputType.url,
             decoration: const InputDecoration(
-              labelText: 'Link to your work (Google Drive)',
-              helperText: 'Upload a PDF/photo to Drive, share as "Anyone with the link", paste here',
+              labelText: 'Or link to your work (Google Drive, optional)',
+              helperText: 'Share as "Anyone with the link", paste here',
               helperMaxLines: 2,
             ),
           ),
           TextField(controller: _text, minLines: 2, maxLines: 8, decoration: const InputDecoration(labelText: 'Answer / comments (optional)')),
           const SizedBox(height: 12),
           FilledButton.icon(
-            onPressed: () async {
-              if (_link.text.trim().isEmpty && _text.text.trim().isEmpty) return;
-              await LmsDb.instance.submitAssignment(widget.a.id!, u.uid, u.name, u.regNo, _link.text.trim(), _text.text.trim());
-              if (context.mounted) {
-                snack(context, DateTime.now().isAfter(widget.a.due) ? 'Submitted (late).' : 'Submitted.');
-              }
-            },
+            onPressed: _busy
+                ? null
+                : () async {
+                    if (_link.text.trim().isEmpty && _text.text.trim().isEmpty && _file.current == null) {
+                      snack(context, 'Upload a file, paste a link or type your answer first.');
+                      return;
+                    }
+                    setState(() => _busy = true);
+                    try {
+                      await LmsDb.instance.submitAssignment(
+                          widget.a.id!, u.uid, u.name, u.regNo, _link.text.trim(), _text.text.trim(),
+                          file: _file.current);
+                      _file.saved();
+                      _file = FileEdit(_file.current);
+                      if (context.mounted) {
+                        snack(context, DateTime.now().isAfter(widget.a.due) ? 'Submitted (late).' : 'Submitted.');
+                      }
+                    } finally {
+                      if (mounted) setState(() => _busy = false);
+                    }
+                  },
             icon: const Icon(Icons.upload),
             label: Text(s == null ? 'Submit' : 'Update submission'),
           ),
@@ -956,12 +1012,15 @@ class _Submissions extends StatelessWidget {
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text('${s.name} (${s.regNo})'),
-        content: Column(mainAxisSize: MainAxisSize.min, children: [
+        content: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+          if (s.file != null) FileTile(s.file!),
           if (s.link.isNotEmpty) TextButton.icon(onPressed: () => openUrl(ctx, s.link), icon: const Icon(Icons.open_in_new), label: const Text('Open work')),
           if (s.text.isNotEmpty) Text(s.text),
           TextField(controller: marks, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: 'Marks (out of ${a.maxMarks})')),
           TextField(controller: fb, decoration: const InputDecoration(labelText: 'Feedback (optional)')),
-        ]),
+          ]),
+        ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
           FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
@@ -987,9 +1046,9 @@ class _Submissions extends StatelessWidget {
                 onPressed: subs.isEmpty
                     ? null
                     : () => shareCsv('Assignment_${a.title}.csv', [
-                          ['Register No', 'Name', 'Submitted', 'Late', 'Marks', 'Out of', 'Link', 'Feedback'],
+                          ['Register No', 'Name', 'Submitted', 'Late', 'Marks', 'Out of', 'File', 'Link', 'Feedback'],
                           for (final s in subs)
-                            [s.regNo, s.name, dateTimeFmt.format(s.submitted), s.submitted.isAfter(a.due) ? 'Yes' : '', s.marks ?? '', a.maxMarks, s.link, s.feedback],
+                            [s.regNo, s.name, dateTimeFmt.format(s.submitted), s.submitted.isAfter(a.due) ? 'Yes' : '', s.marks ?? '', a.maxMarks, s.file?.name ?? '', s.link, s.feedback],
                         ]),
               ),
             ]),
@@ -998,7 +1057,8 @@ class _Submissions extends StatelessWidget {
                 contentPadding: EdgeInsets.zero,
                 leading: CircleAvatar(child: Text(s.name.isEmpty ? '?' : s.name[0])),
                 title: Text(s.name),
-                subtitle: Text('${s.regNo} • ${dateTimeFmt.format(s.submitted)}${s.submitted.isAfter(a.due) ? ' • LATE' : ''}'),
+                subtitle: Text(
+                    '${s.regNo} • ${dateTimeFmt.format(s.submitted)}${s.submitted.isAfter(a.due) ? ' • LATE' : ''}${s.file != null ? ' • 📎 file' : ''}'),
                 trailing: Text(s.marks == null ? 'Mark' : '${s.marks}/${a.maxMarks}', style: const TextStyle(fontWeight: FontWeight.bold)),
                 onTap: () => _mark(context, s),
               ),
